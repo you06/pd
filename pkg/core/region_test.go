@@ -1468,3 +1468,38 @@ func TestResetRegionCache(t *testing.T) {
 	re.Equal(1, regions.GetTotalRegionCount())
 	re.NotNil(regions.GetRegion(4))
 }
+
+func TestBatchScanRegionsSnapshot(t *testing.T) {
+	re := require.New(t)
+	regions := NewRegionsInfo()
+
+	// Create and add some regions
+	region1 := NewTestRegionInfo(1, 1, []byte("a"), []byte("b"))
+	region2 := NewTestRegionInfo(2, 1, []byte("b"), []byte("c"))
+	regions.CheckAndPutRegion(region1)
+	regions.CheckAndPutRegion(region2)
+
+	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/core/BatchScanRegionsAfterKeyRange", `pause`))
+	resultCh := make(chan []*RegionInfo, 1)
+	go func() {
+		scannedResult, err := regions.BatchScanRegions(keyutil.NewKeyRanges([]keyutil.KeyRange{
+			keyutil.NewKeyRange("a", "az"),
+			keyutil.NewKeyRange("b", "c"),
+		}))
+		re.NoError(err)
+		resultCh <- scannedResult
+	}()
+	time.Sleep(100 * time.Millisecond) // wait for the goroutine to start and hit the failpoint
+	// merge region
+	region1 = NewTestRegionInfo(1, 1, []byte("a"), []byte("c"))
+	regions.CheckAndPutRegion(region1)
+
+	re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/core/BatchScanRegionsAfterKeyRange"))
+	scannedResult := <-resultCh
+
+	// the returned region should cover [a, c)
+	startKey := scannedResult[0].GetStartKey()
+	endKey := scannedResult[len(scannedResult)-1].GetEndKey()
+	re.Equal([]byte("a"), startKey)
+	re.Equal([]byte("c"), endKey)
+}

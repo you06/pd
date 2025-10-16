@@ -2084,6 +2084,8 @@ func (r *RegionsInfo) BatchScanRegions(keyRanges *keyutil.KeyRanges, opts ...Bat
 			res = res[:scanOptions.limit]
 			return res, nil
 		}
+
+		failpoint.Inject("BatchScanRegionsAfterKeyRange", func() {})
 	}
 	return res, nil
 }
